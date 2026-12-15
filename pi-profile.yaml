@@ -1,0 +1,4 @@
+assets: ./pi
+app:
+  id: appaxis
+  label: AppAxis
