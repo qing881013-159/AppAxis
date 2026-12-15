@@ -12,7 +12,7 @@ import org.gradle.kotlin.dsl.register
 import java.io.File
 
 /** The package every build sits under; a profile only appends to it, it never replaces it */
-private const val BASE_APPLICATION_ID = "com.aliothmoon.maafw"
+private const val BASE_APPLICATION_ID = "com.qing159.maafw"
 
 /**
  * A profile's app.id becomes package segments, so it takes package rules rather than free text
