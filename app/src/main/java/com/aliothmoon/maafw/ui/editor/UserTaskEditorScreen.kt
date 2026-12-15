@@ -7,10 +7,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -103,6 +101,8 @@ import com.aliothmoon.maafw.ui.tasks.rememberMovablePreview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import org.koin.compose.koinInject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -136,9 +136,6 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
     var swipeStartNorm by remember { mutableStateOf<Offset?>(null) }
     var swipeStartAt by remember { mutableStateOf(0L) }
     var showTargetPicker by remember { mutableStateOf(false) }
-    var draggingStepId by remember { mutableStateOf<String?>(null) }
-    var dragDistancePx by remember { mutableStateOf(0f) }
-    var stepCardHeightPx by remember { mutableStateOf(1f) }
     val context = LocalContext.current
 
     val runnerState by runnerPort.state.collectAsStateWithLifecycle()
@@ -268,13 +265,24 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
     fun startEditSession() {
         val packageName = selected?.packageName?.takeIf { it.isNotBlank() } ?: targetPackage
         if (packageName.isBlank()) {
-            message = "请先选择目标应用"
+            message = "第 1 步：请先点页面顶部的“选择要运行的应用”。"
+            showTargetPicker = true
+            return
+        }
+        val launchIntent = runCatching {
+            context.packageManager.getLaunchIntentForPackage(packageName)
+                ?: context.packageManager.getLeanbackLaunchIntentForPackage(packageName)
+        }.getOrNull()
+        if (launchIntent == null) {
+            message = "找不到这个应用的启动入口，请重新选择带桌面图标的应用。"
+            showTargetPicker = true
             return
         }
         scope.launch {
+            message = "正在准备虚拟屏…"
             val installed = runCatching { withContext(Dispatchers.IO) { installer.ensureInstalled() } }.getOrNull()
             if (installed == null) {
-                message = "内置自动化资源尚未就绪"
+                message = "内置自动化资源尚未就绪，请先到首页完成初始化。"
                 return@launch
             }
             if (settings.runMode.value != RunMode.BACKGROUND) {
@@ -288,11 +296,28 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
             )
             val resource = runCatching { store.materializeResource(session, store.load(), resolution) }.getOrNull()
             if (resource == null) {
-                message = "无法生成编辑资源"
+                message = "无法生成启动资源，请重试。"
                 return@launch
             }
+            val previousId = runnerPort.state.value.activeExecution?.executionId
             val result = runnerPort.start(UserTaskRunPlan.runPlan(resource, "编辑会话"), UUID.randomUUID().toString())
-            message = if (result is RunnerCommandResult.Accepted) "虚拟屏启动请求已发送" else "启动失败"
+            if (result !is RunnerCommandResult.Accepted) {
+                val reason = (result as? RunnerCommandResult.Rejected)?.reason
+                message = "虚拟屏启动失败：${reason ?: "运行器未接受启动请求"}"
+                return@launch
+            }
+            val launched = withTimeoutOrNull(20.seconds) {
+                runnerPort.state.first { state ->
+                    state.phase == com.aliothmoon.maafw.runner.RunnerPhase.Running ||
+                        state.activeExecution?.executionId != previousId && !state.phase.isBusy
+                }
+            }
+            message = when {
+                launched == null -> "启动超时，请检查 Shizuku/Root 服务和虚拟屏权限。"
+                launched.phase == com.aliothmoon.maafw.runner.RunnerPhase.Running ->
+                    "虚拟屏已启动：${LauncherApps.label(context, packageName) ?: packageName}"
+                else -> "启动未完成：${launched.latestResult ?: "请查看运行日志"}"
+            }
         }
     }
 
@@ -350,13 +375,22 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
             .padding(16.dp),
     ) {
         Text("任务编辑", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
-        Text("在虚拟屏中打开目标应用，全屏预览后截图选区生成模板，再编排识别点击、等待和滑动步骤。")
+        Text("先选择目标应用，再启动虚拟屏。进入应用后可截图添加步骤。")
+        Spacer(Modifier.height(12.dp))
+        TargetAppStepCard(
+            packageName = selected?.packageName?.takeIf { it.isNotBlank() } ?: targetPackage,
+            onChoose = { showTargetPicker = true },
+            onStart = { startEditSession() },
+            startEnabled = !busy && !(selected?.packageName?.takeIf { it.isNotBlank() } ?: targetPackage).isNullOrBlank(),
+        )
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = { startEditSession() }, enabled = !busy) { Text("启动虚拟屏") }
+            Button(onClick = { startEditSession() }, enabled = !busy && !selected?.packageName.isNullOrBlank()) {
+                Text(if (selected?.packageName.isNullOrBlank()) "先选择应用" else "启动目标应用到虚拟屏")
+            }
             OutlinedButton(onClick = { stopRun() }, enabled = busy) { Text("停止") }
             OutlinedButton(onClick = { capture() }, enabled = busy && selected != null) { Text("截图选区") }
             OutlinedButton(onClick = { fullscreen = true }, enabled = busy) { Text("全屏虚拟屏") }
@@ -420,68 +454,19 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text("目标应用", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (selected.packageName.isNotBlank()) {
-                    MaaAppIcon(selected.packageName)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = LauncherApps.label(context, selected.packageName)
-                            ?: selected.packageName.takeIf { it.isNotBlank() }
-                            ?: "未选择目标应用",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                    )
-                    if (selected.packageName.isNotBlank()) {
-                        Text(
-                            text = selected.packageName,
-                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                OutlinedButton(onClick = { showTargetPicker = true }) { Text("选择应用") }
-            }
-            if (selected.packageName.isBlank()) {
-                Text(
-                    "请选择要自动化的目标应用；任务运行时会在虚拟屏里启动它。",
-                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFD32F2F),
-                )
-            }
             Spacer(Modifier.height(8.dp))
             Text("步骤（${selected.steps.size}）", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("长按右侧把手拖动排序，也可用上下箭头调整。", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            Text("使用步骤卡片右侧的上下箭头调整顺序。", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
             selected.steps.forEachIndexed { index, step ->
                 StepCard(
                     index = index,
                     step = step,
                     templates = data.templates,
-                    dragging = draggingStepId == step.id,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .onSizeChanged { stepCardHeightPx = it.height.toFloat().coerceAtLeast(1f) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                     onDelete = { removeStep(step.id) },
                     onMoveUp = { moveStep(step.id, -1) },
                     onMoveDown = { moveStep(step.id, 1) },
                     canMoveDown = index < selected.steps.lastIndex,
-                    onDragStart = { draggingStepId = step.id; dragDistancePx = 0f },
-                    onDragEnd = { draggingStepId = null; dragDistancePx = 0f },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragDistancePx += dragAmount.y
-                        val threshold = stepCardHeightPx.coerceAtLeast(1f)
-                        while (dragDistancePx >= threshold) {
-                            moveStep(step.id, 1)
-                            dragDistancePx -= threshold
-                        }
-                        while (dragDistancePx <= -threshold) {
-                            moveStep(step.id, -1)
-                            dragDistancePx += threshold
-                        }
-                    },
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -505,12 +490,22 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    if (showTargetPicker && selected != null) {
+    if (showTargetPicker) {
         TargetAppPickerDialog(
-            currentPackage = selected.packageName,
+            currentPackage = selected?.packageName?.takeIf { it.isNotBlank() } ?: targetPackage,
             onDismiss = { showTargetPicker = false },
             onSelect = { packageName ->
-                updateTask { it.copy(packageName = packageName) }
+                if (selected == null) {
+                    val task = UserTask(name = LauncherApps.label(context, packageName) ?: "新任务", packageName = packageName)
+                    val newData = data.copy(tasks = data.tasks + task)
+                    data = newData
+                    store.save(newData)
+                    selectedTaskId = task.id
+                } else {
+                    updateTask { it.copy(packageName = packageName) }
+                }
+                scope.launch { settings.setTargetPackage(packageName) }
+                message = "已选择 ${LauncherApps.label(context, packageName) ?: packageName}。下一步请点“启动目标应用到虚拟屏”。"
                 showTargetPicker = false
             },
         )
@@ -587,19 +582,65 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun TargetAppStepCard(
+    packageName: String,
+    onChoose: () -> Unit,
+    onStart: () -> Unit,
+    startEnabled: Boolean,
+) {
+    val context = LocalContext.current
+    val selected = packageName.isNotBlank()
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp)),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer
+            else androidx.compose.material3.MaterialTheme.colorScheme.tertiaryContainer,
+        ),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                if (selected) "第 1 步 · 目标应用" else "第 1 步 · 先选择目标应用",
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (selected) LauncherApps.label(context, packageName) ?: packageName
+                else "选择要放进虚拟屏操作的应用",
+                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+            )
+            if (selected) {
+                Text(
+                    packageName,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onChoose, modifier = Modifier.weight(1f)) {
+                    Text(if (selected) "更换应用" else "① 选择应用")
+                }
+                Button(onClick = onStart, enabled = startEnabled, modifier = Modifier.weight(1f)) {
+                    Text("② 启动到虚拟屏")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StepCard(
     index: Int,
     step: UserStep,
     templates: List<UserTemplate>,
-    dragging: Boolean,
     modifier: Modifier = Modifier,
     onDelete: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     canMoveDown: Boolean,
-    onDragStart: () -> Unit,
-    onDragEnd: () -> Unit,
-    onDrag: (androidx.compose.ui.input.pointer.PointerInputChange, Offset) -> Unit,
 ) {
     val (icon, accent, summary, detail) = when (step.type) {
         UserStepType.WAIT -> Quad(Icons.Outlined.HourglassEmpty, Color(0xFF8E6BC8), "等待", "${step.waitMs} ms")
@@ -612,38 +653,19 @@ private fun StepCard(
             Quad(Icons.Outlined.TouchApp, Color(0xFF3977C4), "识别并点击", "${template?.name ?: "模板缺失"} · 阈值 ${(step.threshold * 100).toInt()}%")
         }
     }
-    Card(modifier = modifier.clip(RoundedCornerShape(14.dp)).background(if (dragging) accent.copy(alpha = 0.12f) else Color.Transparent)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(10.dp))
+    Card(modifier = modifier.clip(RoundedCornerShape(14.dp))) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("${index + 1}. $summary", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
                 Text(detail, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                IconButton(onClick = onMoveUp, enabled = index > 0, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "上移步骤")
-                }
-                Box(
-                    modifier = Modifier
-                        .size(width = 64.dp, height = 52.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = if (dragging) 0.3f else 0.12f))
-                        .pointerInput(step.id) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { onDragStart() },
-                                onDragEnd = { onDragEnd() },
-                                onDragCancel = { onDragEnd() },
-                                onDrag = onDrag,
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.DragHandle, contentDescription = "长按并拖动步骤", tint = accent, modifier = Modifier.size(30.dp))
-                }
-                IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "下移步骤")
-                }
+            IconButton(onClick = onMoveUp, enabled = index > 0, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "上移步骤", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "下移步骤", modifier = Modifier.size(20.dp))
             }
             TextButton(onClick = onDelete) { Text("删除") }
         }

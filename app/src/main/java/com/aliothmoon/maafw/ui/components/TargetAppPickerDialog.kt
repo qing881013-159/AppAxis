@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -72,7 +74,7 @@ fun TargetAppPickerDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    "只列出带启动入口的应用。选中后会作为这个任务的目标应用。",
+                    "点应用卡片右侧的“选择”按钮，选中后会作为这个任务的目标应用。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = MaaDesignTokens.Spacing.sm),
@@ -126,11 +128,19 @@ fun TargetAppPickerDialog(
                         ) {
                             items(rows, key = { it.packageName }) { app ->
                                 MaaAppListItem(
-                                    label = if (app.packageName == currentPackage) "${app.label}（当前）" else app.label,
+                                    label = if (app.packageName == currentPackage) "${app.label}（当前已选）" else app.label,
                                     packageName = app.packageName,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { onSelect(app.packageName) },
+                                    trailing = {
+                                        Button(
+                                            onClick = { onSelect(app.packageName) },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(if (app.packageName == currentPackage) "已选择" else "选择")
+                                        }
+                                    },
                                 )
                             }
                         }
