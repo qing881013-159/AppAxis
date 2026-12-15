@@ -152,7 +152,7 @@
     <string name="settings_run_mode_background">后台模式</string>
     <string name="settings_run_mode_foreground">前台模式</string>
     <string name="settings_resource">目标应用</string>
-    <string name="settings_no_resources">项目未提供可选服务器</string>
+    <string name="settings_no_resources">项目未提供可选资源</string>
     <string name="settings_controller">控制器</string>
     <string name="settings_reload_project">重新加载项目</string>
     <string name="settings_about">关于</string>

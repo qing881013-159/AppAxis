@@ -157,8 +157,8 @@
     <string name="settings_run_mode">Run mode</string>
     <string name="settings_run_mode_background">Background mode</string>
     <string name="settings_run_mode_foreground">Foreground mode</string>
-    <string name="settings_resource">Server</string>
-    <string name="settings_no_resources">The project provides no selectable servers</string>
+    <string name="settings_resource">Target app</string>
+    <string name="settings_no_resources">The project provides no selectable resources</string>
     <string name="settings_controller">Controller</string>
     <string name="settings_reload_project">Reload project</string>
     <string name="settings_about">About</string>
