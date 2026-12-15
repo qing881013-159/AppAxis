@@ -4,8 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +56,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -125,6 +133,9 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
     var swipeStartNorm by remember { mutableStateOf<Offset?>(null) }
     var swipeStartAt by remember { mutableStateOf(0L) }
     var showTargetPicker by remember { mutableStateOf(false) }
+    var draggingStepId by remember { mutableStateOf<String?>(null) }
+    var dragDistancePx by remember { mutableStateOf(0f) }
+    var stepCardHeightPx by remember { mutableStateOf(1f) }
     val context = LocalContext.current
 
     val runnerState by runnerPort.state.collectAsStateWithLifecycle()
@@ -239,6 +250,16 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
 
     fun removeStep(stepId: String) {
         updateTask { it.copy(steps = it.steps.filterNot { step -> step.id == stepId }) }
+    }
+
+    fun moveStep(stepId: String, delta: Int) {
+        val current = selected ?: return
+        val from = current.steps.indexOfFirst { it.id == stepId }
+        if (from < 0) return
+        val to = (from + delta).coerceIn(0, current.steps.lastIndex)
+        if (to == from) return
+        val reordered = current.steps.toMutableList().apply { add(to, removeAt(from)) }
+        updateTask { it.copy(steps = reordered) }
     }
 
     fun startEditSession() {
@@ -429,12 +450,33 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Text("步骤", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Text("步骤（${selected.steps.size}）", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Text("长按步骤卡右侧把手上下拖动排序；卡片其他区域可正常滚动页面。", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
             selected.steps.forEachIndexed { index, step ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${index + 1}. ${stepLabel(step, data.templates)}", modifier = Modifier.weight(1f))
-                    TextButton(onClick = { removeStep(step.id) }) { Text("删除") }
-                }
+                StepCard(
+                    index = index,
+                    step = step,
+                    templates = data.templates,
+                    dragging = draggingStepId == step.id,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        .onSizeChanged { stepCardHeightPx = it.height.toFloat().coerceAtLeast(1f) },
+                    onDelete = { removeStep(step.id) },
+                    onDragStart = { draggingStepId = step.id; dragDistancePx = 0f },
+                    onDragEnd = { draggingStepId = null; dragDistancePx = 0f },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragDistancePx += dragAmount.y
+                        val threshold = stepCardHeightPx.coerceAtLeast(1f)
+                        while (dragDistancePx >= threshold) {
+                            moveStep(step.id, 1)
+                            dragDistancePx -= threshold
+                        }
+                        while (dragDistancePx <= -threshold) {
+                            moveStep(step.id, -1)
+                            dragDistancePx += threshold
+                        }
+                    },
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { addWait() }) { Text("添加等待") }
@@ -537,6 +579,57 @@ fun UserTaskEditorScreen(modifier: Modifier = Modifier) {
         )
     }
 }
+
+@Composable
+private fun StepCard(
+    index: Int,
+    step: UserStep,
+    templates: List<UserTemplate>,
+    dragging: Boolean,
+    modifier: Modifier = Modifier,
+    onDelete: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragEnd: () -> Unit,
+    onDrag: (androidx.compose.ui.input.pointer.PointerInputChange, Offset) -> Unit,
+) {
+    val (icon, accent, summary, detail) = when (step.type) {
+        UserStepType.WAIT -> Quad(Icons.Outlined.HourglassEmpty, Color(0xFF8E6BC8), "等待", "${step.waitMs} ms")
+        UserStepType.SWIPE -> Quad(
+            Icons.Outlined.Swipe, Color(0xFF168A83), "滑动",
+            "${(step.fromX * 100).toInt()}%, ${(step.fromY * 100).toInt()}% → ${(step.toX * 100).toInt()}%, ${(step.toY * 100).toInt()}% · ${step.durationMs} ms",
+        )
+        UserStepType.CLICK_TEMPLATE -> {
+            val template = templates.firstOrNull { it.id == step.templateId }
+            Quad(Icons.Outlined.TouchApp, Color(0xFF3977C4), "识别并点击", "${template?.name ?: "模板缺失"} · 阈值 ${(step.threshold * 100).toInt()}%")
+        }
+    }
+    Card(modifier = modifier.clip(RoundedCornerShape(14.dp)).background(if (dragging) accent.copy(alpha = 0.12f) else Color.Transparent)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${index + 1}. $summary", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                Text(detail, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(
+                Icons.Outlined.DragHandle,
+                contentDescription = "长按拖动排序",
+                tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).pointerInput(step.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() },
+                        onDrag = onDrag,
+                    )
+                },
+            )
+            TextButton(onClick = onDelete) { Text("删除") }
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 private fun stepLabel(step: UserStep, templates: List<UserTemplate>): String = when (step.type) {
     UserStepType.WAIT -> "等待 ${step.waitMs} ms"
