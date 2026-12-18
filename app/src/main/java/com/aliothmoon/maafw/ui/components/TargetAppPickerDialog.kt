@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -134,7 +133,7 @@ fun TargetAppPickerDialog(
                                         .fillMaxWidth()
                                         .clickable { onSelect(app.packageName) },
                                     trailing = {
-                                        Button(
+                                        MaaButton(
                                             onClick = { onSelect(app.packageName) },
                                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         ) {

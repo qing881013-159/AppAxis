@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +29,7 @@ import com.aliothmoon.maafw.domain.RunMode
 import com.aliothmoon.maafw.editor.UserTask
 import com.aliothmoon.maafw.editor.UserTaskData
 import com.aliothmoon.maafw.editor.UserTaskRunPlan
+import com.aliothmoon.maafw.ui.components.MaaButton
 import com.aliothmoon.maafw.editor.UserTaskRunner
 import com.aliothmoon.maafw.editor.UserTaskStore
 import com.aliothmoon.maafw.project.PiInstaller
@@ -133,7 +133,7 @@ fun UserTaskAutoSection(
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }
-                            Button(
+                            MaaButton(
                                 onClick = { runTask(task) },
                                 enabled = !busy,
                             ) { Text("运行") }
